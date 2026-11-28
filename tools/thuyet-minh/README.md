@@ -1,5 +1,8 @@
 # Công cụ tạo thuyết minh tạo sẵn
 
+Đọc toàn bộ nội dung di sản (chỉ tiếng Việt): thêm `--part content`, ví dụ `python tao_thuyet_minh.py --part content --dry-run` để xem còn thiếu,
+rồi bỏ `--dry-run` để tạo. Cứ 5 bài tạo xong thì tải lên; dừng giữa chừng rồi chạy lại sẽ làm tiếp phần còn thiếu.
+
 Tạo tệp MP3 đọc bản tóm tắt ngắn của di sản (năm ngôn ngữ) bằng giọng tự host trên máy dev rồi tải lên máy chủ qua API quản trị.
 Tab "Nghe" của web học tập và app phát tệp này kèm tô sáng câu theo mốc thời gian; chưa có tệp thì vẫn dùng giọng thiết bị.
 Thư mục này **không vào ảnh Docker** (`.dockerignore`) và `app/` không nhập gì từ đây. Chiều ngược lại thì có: phần dùng chung với giọng đọc tự host của dịch vụ AI
