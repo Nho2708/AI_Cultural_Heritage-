@@ -10,6 +10,7 @@ và giọng) nên tải lên hỏng không phải tạo lại. Mật khẩu ch�
   python tao_thuyet_minh.py                       # hỏi tên đăng nhập, mật khẩu rồi làm 5 ngôn ngữ
   python tao_thuyet_minh.py --dry-run             # chỉ liệt kê phần còn thiếu
   python tao_thuyet_minh.py --cuc-bo mau/vi-du.json --ra ../../ra-thu   # không mạng: đọc mục từ tệp, ghi ra thư mục
+  python tao_thuyet_minh.py --part content        # đọc toàn bộ nội dung di sản (chỉ tiếng Việt) thay cho tóm tắt
 
 Chạy qua đêm không người trông: --lap-den lặp lượt đến giờ chốt, đăng nhập một lần; ngôn ngữ trong --ngon-ngu-sau (Hàn, Trung,
 Nhật) chỉ làm khi tệp --cho-tep đã có, vì bản dịch của chúng đổi theo bản tiếng Anh được duyệt:
@@ -43,6 +44,7 @@ API_MAC_DINH = "https://34.124.169.74/api/v1"
 NGON_NGU_MAC_DINH = "vi,en,ko,zh,ja"
 NGON_NGU_SAU_MAC_DINH = "ko,zh,ja"
 LO_TOI_DA = 20          # chế độ lặp: mỗi lần gọi máy đọc tối đa ngần này mục, hết giờ thì không mở lô mới
+LO_NOI_DUNG = 5         # đọc toàn bộ nội dung: tạo xong ngần này bài thì tải lên ngay, để dừng giữa chừng vẫn có phần đã xong
 TEN_DANG_NHAP_MAC_DINH = "admin.vietnamheritage"
 GIONG = {"vi": "vieneu-mai-anh", "en": "melo-en-us", "ko": "melo-kr", "zh": "melo-zh", "ja": "melo-jp"}
 DONG_CO = {"vieneu-mai-anh": "vieneu", "melo-en-us": "melo", "melo-kr": "melo", "melo-zh": "melo", "melo-jp": "melo"}
@@ -171,7 +173,8 @@ def ma_hoa_multipart(truong: dict[str, str], ten_tep: str, noi_dung: bytes, kieu
 class KhachApi:
     """Gọi API quản trị bằng urllib; giữ token trong bộ nhớ, tự đăng nhập lại khi gặp 401."""
 
-    def __init__(self, goc: str, timeout: float, ca: str | None = None):
+    def __init__(self, goc: str, timeout: float, ca: str | None = None, part: str = "summary"):
+        self.part = part
         self.goc = goc.rstrip("/")
         self.timeout = timeout
         self.ssl = ssl.create_default_context(cafile=ca)   # luôn kiểm chứng chứng chỉ
@@ -217,7 +220,10 @@ class KhachApi:
         return trang_thai, pb
 
     def lay_thieu(self, ngon_ngu: str, limit: int) -> tuple[list[dict], int]:
-        q = urllib.parse.urlencode({"language": ngon_ngu, "limit": limit})
+        tham_so = {"language": ngon_ngu, "limit": limit}
+        if self.part == "content":
+            tham_so["part"] = "content"
+        q = urllib.parse.urlencode(tham_so)
         trang_thai, pb = self.goi_co_dang_nhap_lai("GET", f"/admin/narrations/missing?{q}")
         if trang_thai != 200:
             raise SystemExit(f"Lấy danh sách thiếu ({ngon_ngu}) thất bại ({trang_thai}): {pb.get('message') or ''}")
@@ -228,7 +234,8 @@ class KhachApi:
         truong = {"textHash": muc["textHash"], "voice": kq["voice"], "durationMs": str(kq["durationMs"]),
                   "sentences": json.dumps(kq["sentences"], ensure_ascii=False)}
         than, kieu = ma_hoa_multipart(truong, mp3.name, mp3.read_bytes())
-        trang_thai, pb = self.goi_co_dang_nhap_lai("PUT", f"/admin/heritages/{muc['heritageId']}/narrations/{muc['language']}",
+        duoi = "?part=content" if self.part == "content" else ""
+        trang_thai, pb = self.goi_co_dang_nhap_lai("PUT", f"/admin/heritages/{muc['heritageId']}/narrations/{muc['language']}{duoi}",
                                                    than, kieu)
         return trang_thai, str(pb.get("message") or pb.get("errorCode") or "")
 
@@ -258,7 +265,8 @@ class NhatKy:
 def doc_tham_so(argv: list[str] | None) -> argparse.Namespace:
     ap = argparse.ArgumentParser(description="Tạo thuyết minh tạo sẵn và tải lên máy chủ.")
     ap.add_argument("--api", default=API_MAC_DINH, help=f"gốc API (mặc định {API_MAC_DINH})")
-    ap.add_argument("--languages", default=NGON_NGU_MAC_DINH, help="mã ngôn ngữ cách nhau bằng dấu phẩy")
+    ap.add_argument("--languages", help="mã ngôn ngữ cách nhau bằng dấu phẩy (mặc định cả năm; --part content chỉ vi)")
+    ap.add_argument("--part", choices=("summary", "content"), default="summary", help="đọc bản tóm tắt (mặc định) hay toàn bộ nội dung di sản")
     ap.add_argument("--limit", type=int, default=500, help="số mục tối đa mỗi ngôn ngữ một lượt (1..1000)")
     ap.add_argument("--dry-run", action="store_true", help="chỉ liệt kê phần còn thiếu, không tạo, không tải lên")
     ap.add_argument("--cuc-bo", metavar="TEP_JSON", help="không mạng: đọc danh sách mục từ tệp JSON, ghi ra thư mục --ra")
@@ -276,7 +284,10 @@ def doc_tham_so(argv: list[str] | None) -> argparse.Namespace:
     ap.add_argument("--ngon-ngu-sau", help=f"ngôn ngữ chỉ làm khi --cho-tep đã có, vì bản dịch đổi theo bản tiếng Anh được duyệt "
                                            f"(mặc định {NGON_NGU_SAU_MAC_DINH} nếu có --cho-tep)")
     a = ap.parse_args(argv)
-    a.languages = [n.strip().lower() for n in a.languages.split(",") if n.strip()]
+    chi_noi_dung = a.part == "content"
+    a.languages = [n.strip().lower() for n in (a.languages or ("vi" if chi_noi_dung else NGON_NGU_MAC_DINH)).split(",") if n.strip()]
+    if chi_noi_dung and a.languages != ["vi"]:
+        ap.error("--part content hiện chỉ có tiếng Việt")
     la = [n for n in a.languages if n not in GIONG]
     if la:
         ap.error(f"ngôn ngữ không hỗ trợ: {', '.join(la)} (chỉ {', '.join(GIONG)})")
@@ -384,6 +395,24 @@ def lam_mot_luot(a: argparse.Namespace, ra: Path, cau_hinh: dict, api: KhachApi 
     return kq_luot
 
 
+def lam_theo_lo(a: argparse.Namespace, ra: Path, cau_hinh: dict, api: KhachApi | None, muc: list[dict], lay_nhat_ky,
+                het_gio=None) -> dict:
+    """Bài đọc toàn bộ nội dung dài (mỗi bài vài phút máy) nên chia lô nhỏ, lô nào xong tải lên luôn; tóm tắt giữ một lượt như cũ."""
+    if a.part != "content" or a.dry_run or not muc:
+        return lam_mot_luot(a, ra, cau_hinh, api, muc, lay_nhat_ky, het_gio)
+    tong = {"tao": 0, "tai": 0, "loi": 0, "tai_theo_ngon_ngu": {}}
+    for i in range(0, len(muc), LO_NOI_DUNG):
+        if het_gio is not None and het_gio():
+            break
+        print(f"\nBài {i + 1} đến {min(i + LO_NOI_DUNG, len(muc))} trên {len(muc)}")
+        kq = lam_mot_luot(a, ra, cau_hinh, api, muc[i:i + LO_NOI_DUNG], lay_nhat_ky, het_gio)
+        for k in ("tao", "tai", "loi"):
+            tong[k] += kq[k]
+        for n, so in kq["tai_theo_ngon_ngu"].items():
+            tong["tai_theo_ngon_ngu"][n] = tong["tai_theo_ngon_ngu"].get(n, 0) + so
+    return tong
+
+
 def dong_tien_do(so_luot: int, thieu: dict[str, int | None], kq: dict) -> str:
     """Một dòng ngắn cho mỗi lượt: giờ, số còn thiếu và số đã tải theo từng ngôn ngữ."""
     phan = [f"{n} chờ tệp duyệt" if t is None else f"{n} thiếu {t} tải {kq['tai_theo_ngon_ngu'].get(n, 0)}"
@@ -406,7 +435,7 @@ def main(argv: list[str] | None = None, *, dong_ho=time.time, ngu=time.sleep) ->
     else:
         ten = a.username or input(f"Tên đăng nhập [{TEN_DANG_NHAP_MAC_DINH}]: ").strip() or TEN_DANG_NHAP_MAC_DINH
         mat_khau = getpass.getpass(f"Mật khẩu của {ten}: ")
-        api = KhachApi(a.api, a.timeout, a.ca)
+        api = KhachApi(a.api, a.timeout, a.ca, a.part)
         api.dang_nhap(ten, mat_khau)
         del mat_khau                                  # KhachApi giữ bản trong bộ nhớ để đăng nhập lại khi 401, qua mọi lượt
 
@@ -428,7 +457,7 @@ def main(argv: list[str] | None = None, *, dong_ho=time.time, ngu=time.sleep) ->
         try:
             if api is not None:
                 muc, thieu = thu_thap_muc(a, api, chot)
-            kq = lam_mot_luot(a, ra, cau_hinh, api, muc, lay_nhat_ky, het_gio)
+            kq = lam_theo_lo(a, ra, cau_hinh, api, muc, lay_nhat_ky, het_gio)
         except OSError as e:                          # mạng chập chờn lúc không người trông: nghỉ rồi thử lại
             if not lap:
                 raise
